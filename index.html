@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RotationStation v1.7.2</title>
+  <title>RotationStation v1.8.0</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- React & ReactDOM -->
@@ -14,7 +14,7 @@
   <!-- Firebase SDKs -->
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
-  
+
   <style>
     @media print {
       @page {
@@ -92,11 +92,18 @@
       return `${sunday.getFullYear()}-${(sunday.getMonth() + 1).toString().padStart(2, '0')}-${sunday.getDate().toString().padStart(2, '0')}`;
     };
 
+    const normalizeStatus = (emp) => {
+      if (emp.status === 'active' || emp.status === 'backup' || emp.status === 'inactive') {
+        return emp.status;
+      }
+      return 'active';
+    };
+
     function App() {
       const [activeTab, setActiveTab] = useState('schedule');
-      const [managementSubTab, setManagementSubTab] = useState('users'); 
+      const [managementSubTab, setManagementSubTab] = useState('users');
       const [analyticsShiftTab, setAnalyticsShiftTab] = useState('all');
-      
+
       const [darkMode, setDarkMode] = useState(() => {
         return localStorage.getItem('rotation_dark_mode') === 'true';
       });
@@ -105,16 +112,16 @@
       const [editEmployees, setEditEmployees] = useState(false);
       const [editBenches, setEditBenches] = useState(false);
       const [editAccounts, setEditAccounts] = useState(false);
-      
+
       const [user, setUser] = useState(null);
-      const [authStep, setAuthStep] = useState('login'); 
+      const [authStep, setAuthStep] = useState('login');
       const [pendingUser, setPendingUser] = useState(null);
       const [usernameInput, setUsernameInput] = useState('');
       const [passwordInput, setPasswordInput] = useState('');
       const [newPasswordInput, setNewPasswordInput] = useState('');
       const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
       const [authError, setAuthError] = useState('');
-      
+
       const [showAccountMenu, setShowAccountMenu] = useState(false);
       const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
       const accountMenuRef = useRef(null);
@@ -128,15 +135,17 @@
 
       const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
       const [activeShift, setActiveShift] = useState("1");
-      
+
       const [newEmployeeName, setNewEmployeeName] = useState('');
       const [newEmployeeClockNum, setNewEmployeeClockNum] = useState('');
       const [newEmployeeShift, setNewEmployeeShift] = useState('1');
+      const [newEmployeeStatus, setNewEmployeeStatus] = useState('active');
+
       const [newBenchName, setNewBenchName] = useState('');
       const [newBenchDefaultCap, setNewBenchDefaultCap] = useState('1');
-      
+
       const [newUsernameInput, setNewUsernameInput] = useState('');
-      const [newUserRole, setNewUserRole] = useState('supervisor'); 
+      const [newUserRole, setNewUserRole] = useState('supervisor');
       const [selectedCellData, setSelectedCellData] = useState(null);
 
       const [selectedEmployeeForModal, setSelectedEmployeeForModal] = useState(null);
@@ -173,7 +182,10 @@
 
         const unsubEmployees = db.collection('employees').onSnapshot(snapshot => {
           const list = [];
-          snapshot.forEach(doc => list.push({ id: doc.id, ...doc.data() }));
+          snapshot.forEach(doc => {
+            const data = doc.data();
+            list.push({ id: doc.id, status: 'active', ...data });
+          });
           setEmployees(list);
         });
 
@@ -275,42 +287,69 @@
         localStorage.setItem(`read_notes_${currentWeekKey}`, updatedNotes.length.toString());
       };
 
-      const sortedEmployees = [...employees].sort((a, b) => {
-        const clockA = a.clockNum !== undefined && a.clockNum !== '' ? parseInt(a.clockNum, 10) : 999999;
-        const clockB = b.clockNum !== undefined && b.clockNum !== '' ? parseInt(b.clockNum, 10) : 999999;
-        if (!isNaN(clockA) && !isNaN(clockB) && clockA !== clockB) {
-          return clockA - clockB;
-        }
-        return a.name.localeCompare(b.name);
-      });
+      const sortByClockThenName = (list) => {
+        return [...list].sort((a, b) => {
+          const clockA = a.clockNum !== undefined && a.clockNum !== '' ? parseInt(a.clockNum, 10) : 999999;
+          const clockB = b.clockNum !== undefined && b.clockNum !== '' ? parseInt(b.clockNum, 10) : 999999;
+          if (!isNaN(clockA) && !isNaN(clockB) && clockA !== clockB) {
+            return clockA - clockB;
+          }
+          return (a.name || '').localeCompare(b.name || '');
+        });
+      };
+
+      const sortedEmployees = sortByClockThenName(employees);
 
       const filteredAnalyticsEmployees = sortedEmployees.filter(emp => {
         if (analyticsShiftTab === 'all') return true;
         return emp.shift === analyticsShiftTab;
       });
 
-      const managementSortedEmployees = [...employees].sort((a, b) => a.name.localeCompare(b.name));
-      const sortedBenches = [...benches].sort((a, b) => a.name.localeCompare(b.name));
-      const extendedEmployees = [...sortedEmployees, { id: 'not-running', name: 'Not Running', shift: activeShift, restrictedBenches: [] }];
-      
+      const managementSortedEmployees = [...employees].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      const sortedBenches = [...benches].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+      const extendedEmployees = [
+        ...sortedEmployees,
+        { id: 'not-running', name: 'Not Running', shift: activeShift, status: 'active', restrictedBenches: [] }
+      ];
+
       const getDayData = (date) => {
         if (!schedules[date]) {
           const allBenchIds = benches.map(b => b.id);
           return {
             shiftCount: 2,
             isOT: false,
+            includeBackups: false,
             shifts: {
-              "1": { benchTeams: {}, inactiveBenches: allBenchIds, slotOverrides: {} },
-              "2": { benchTeams: {}, inactiveBenches: allBenchIds, slotOverrides: {} }
+              "1": { benchTeams: {}, inactiveBenches: allBenchIds, slotOverrides: {}, absentEmployees: [] },
+              "2": { benchTeams: {}, inactiveBenches: allBenchIds, slotOverrides: {}, absentEmployees: [] }
             }
           };
         }
         return schedules[date];
       };
-      
+
       const currentDayData = getDayData(selectedDate);
-      const isOTActive = currentDayData.isOT || false;
-      const currentShiftData = currentDayData.shifts[activeShift] || { benchTeams: {}, inactiveBenches: benches.map(b => b.id), slotOverrides: {} };
+      const isOTActive = Boolean(currentDayData.isOT);
+      const isBackupsActive = Boolean(currentDayData.includeBackups);
+      const currentShiftData = currentDayData.shifts[activeShift] || {
+        benchTeams: {},
+        inactiveBenches: benches.map(b => b.id),
+        slotOverrides: {},
+        absentEmployees: []
+      };
+
+      // Eligibility rule: Inactive never included; Backup only included when Backups toggle is ON
+      const getEligibleRosterPool = () => {
+        return sortedEmployees.filter(emp => {
+          const st = normalizeStatus(emp);
+          if (st === 'inactive') return false;
+          if (st === 'backup' && !isBackupsActive) return false;
+          if (!isOTActive && emp.shift !== activeShift) return false;
+          return true;
+        });
+      };
+
+      const rosterPool = getEligibleRosterPool();
 
       const handleAuth = (e) => {
         e.preventDefault();
@@ -412,10 +451,18 @@
         e.preventDefault();
         if (user?.role !== 'admin' || !newEmployeeName.trim()) return;
         const empId = Date.now().toString();
-        const newEmp = { id: empId, name: newEmployeeName.trim(), clockNum: newEmployeeClockNum.trim(), shift: newEmployeeShift, restrictedBenches: [] };
+        const newEmp = {
+          id: empId,
+          name: newEmployeeName.trim(),
+          clockNum: newEmployeeClockNum.trim(),
+          shift: newEmployeeShift,
+          status: newEmployeeStatus,
+          restrictedBenches: []
+        };
         await db.collection('employees').doc(empId).set(newEmp);
         setNewEmployeeName('');
         setNewEmployeeClockNum('');
+        setNewEmployeeStatus('active');
       };
 
       const handleUpdateEmployeeField = async (id, field, value) => {
@@ -427,7 +474,7 @@
 
       const handleDeleteEmployee = async (id, empName) => {
         if (user?.role !== 'admin' || id === 'not-running') return;
-        if (confirm(`Are you sure you want to delete employee "${empName}" from the roster?`)) {
+        if (confirm(`Are you sure you want to permanently delete employee "${empName}" from the roster?`)) {
           await db.collection('employees').doc(id).delete();
         }
       };
@@ -466,7 +513,7 @@
         for (let i = 1; i <= count; i++) {
           if (!newData.shifts[i.toString()]) {
             const allBenchIds = benches.map(b => b.id);
-            newData.shifts[i.toString()] = { benchTeams: {}, inactiveBenches: allBenchIds, slotOverrides: {} };
+            newData.shifts[i.toString()] = { benchTeams: {}, inactiveBenches: allBenchIds, slotOverrides: {}, absentEmployees: [] };
           }
         }
         if (parseInt(activeShift) > count) setActiveShift("1");
@@ -479,18 +526,26 @@
         saveScheduleToFirestore(newData);
       };
 
+      const handleToggleBackups = () => {
+        if (user?.role === 'observer' || scheduleLocked) return;
+        const newData = { ...currentDayData, includeBackups: !isBackupsActive };
+        saveScheduleToFirestore(newData);
+      };
+
       const handleToggleAbsence = (empId) => {
         if (user?.role === 'observer') return;
         const newData = { ...currentDayData };
         const shiftData = { ...currentShiftData };
-        let absList = shiftData.absentEmployees || [];
+        let absList = [...(shiftData.absentEmployees || [])];
         if (absList.includes(empId)) {
           absList = absList.filter(id => id !== empId);
         } else {
           absList.push(empId);
-          Object.keys(shiftData.benchTeams || {}).forEach(bId => {
-            shiftData.benchTeams[bId] = (shiftData.benchTeams[bId] || []).filter(id => id !== empId);
+          const updatedTeams = { ...(shiftData.benchTeams || {}) };
+          Object.keys(updatedTeams).forEach(bId => {
+            updatedTeams[bId] = (updatedTeams[bId] || []).filter(id => id !== empId);
           });
+          shiftData.benchTeams = updatedTeams;
         }
         shiftData.absentEmployees = absList;
         newData.shifts[activeShift] = shiftData;
@@ -501,7 +556,7 @@
         if (user?.role === 'observer') return;
         const newData = { ...currentDayData };
         const shiftData = { ...currentShiftData };
-        let inactive = shiftData.inactiveBenches || [];
+        let inactive = [...(shiftData.inactiveBenches || [])];
         if (inactive.includes(benchId)) {
           inactive = inactive.filter(id => id !== benchId);
         } else {
@@ -560,7 +615,7 @@
 
       const calculateAnalytics = (shiftFilter) => {
         const stats = {};
-        const datesTracked = {}; 
+        const datesTracked = {};
 
         extendedEmployees.forEach(emp => {
           stats[emp.id] = {};
@@ -612,8 +667,18 @@
 
         let currentlyAssignedAll = Object.values(assigned).flat();
 
-        const poolSource = isOTActive ? sortedEmployees : sortedEmployees.filter(e => e.shift === activeShift);
-        let pool = poolSource.filter(emp => {
+        // Active employees first, backups only if enabled, inactive never eligible
+        const orderedPool = [...rosterPool].sort((a, b) => {
+          const statusRank = { active: 0, backup: 1, inactive: 99 };
+          const rA = statusRank[normalizeStatus(a)] ?? 50;
+          const rB = statusRank[normalizeStatus(b)] ?? 50;
+          if (rA !== rB) return rA - rB;
+          const cA = parseInt(a.clockNum, 10) || 999999;
+          const cB = parseInt(b.clockNum, 10) || 999999;
+          return cA - cB;
+        });
+
+        let pool = orderedPool.filter(emp => {
           if ((shiftData.absentEmployees || []).includes(emp.id)) return false;
           if (currentlyAssignedAll.includes(emp.id)) return false;
           return true;
@@ -621,7 +686,9 @@
 
         sortedBenches.forEach(bench => {
           if ((shiftData.inactiveBenches || []).includes(bench.id)) return;
-          const requiredSlots = shiftData.slotOverrides?.[bench.id] !== undefined ? shiftData.slotOverrides[bench.id] : (bench.defaultCap || 1);
+          const requiredSlots = shiftData.slotOverrides?.[bench.id] !== undefined
+            ? shiftData.slotOverrides[bench.id]
+            : (bench.defaultCap || 1);
 
           while ((assigned[bench.id] || []).length < requiredSlots && pool.length > 0) {
             let eligible = pool.filter(emp => {
@@ -632,10 +699,13 @@
             if (eligible.length === 0) break;
 
             eligible.sort((a, b) => {
+              const sA = normalizeStatus(a) === 'active' ? 0 : 1;
+              const sB = normalizeStatus(b) === 'active' ? 0 : 1;
+              if (sA !== sB) return sA - sB;
               const countA = stats[a.id]?.[bench.id] || 0;
               const countB = stats[b.id]?.[bench.id] || 0;
               if (countA !== countB) return countA - countB;
-              return parseInt(a.clockNum, 10) - parseInt(b.clockNum, 10);
+              return (parseInt(a.clockNum, 10) || 999999) - (parseInt(b.clockNum, 10) || 999999);
             });
 
             const best = eligible[0];
@@ -659,7 +729,9 @@
           <div className={`min-h-screen flex items-center justify-center p-4 ${darkMode ? 'bg-slate-900 text-slate-100' : 'bg-slate-100 text-slate-900'}`}>
             <div className={`w-full max-w-md border rounded-xl shadow-lg p-8 ${darkMode ? 'bg-slate-800 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}>
               <div className="flex justify-between items-center mb-6">
-                <h1 className="text-2xl font-bold tracking-tight">RotationStation <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">v1.7.2</span></h1>
+                <h1 className="text-2xl font-bold tracking-tight">
+                  RotationStation <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">v1.8.0</span>
+                </h1>
               </div>
 
               {authStep === 'login' && (
@@ -713,7 +785,7 @@
               <div className="flex justify-between items-center">
                 <div className="flex items-center gap-2.5">
                   <h1 className="text-lg md:text-xl font-bold tracking-tight">RotationStation</h1>
-                  <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono font-bold">v1.7.2</span>
+                  <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono font-bold">v1.8.0</span>
                 </div>
                 <div className="flex items-center gap-2 relative">
                   <button onClick={handleOpenNotes} className="relative px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-xs transition shadow-sm flex items-center gap-1.5">
@@ -783,10 +855,6 @@
                       </select>
                     </div>
                   </div>
-
-                  <button onClick={handleToggleOT} disabled={user.role === 'observer' || scheduleLocked} className={`px-3 py-1.5 rounded-lg font-extrabold text-xs transition shadow-xs shrink-0 ${isOTActive ? 'bg-amber-500 text-white' : darkMode ? 'bg-slate-700 text-slate-300 hover:bg-slate-600' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'}`}>
-                    OT {isOTActive ? '● ON' : '○ OFF'}
-                  </button>
                 </div>
 
                 <div className={`flex justify-between items-center border-b px-1 ${darkMode ? 'border-slate-700' : 'border-slate-200'}`}>
@@ -806,18 +874,75 @@
                 </div>
 
                 <div className={`p-4 rounded-xl border relative shadow-sm ${darkMode ? 'bg-slate-800 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}>
-                  <h4 className={`text-sm font-bold mb-3 ${darkMode ? 'text-slate-300' : 'text-slate-900'}`}>
-                    {isOTActive ? '⚡ OT Mode Active (All Employees Available):' : `Shift ${activeShift} Roster (Tap to toggle absence):`}
-                  </h4>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <h4 className={`text-sm font-bold ${darkMode ? 'text-slate-300' : 'text-slate-900'}`}>
+                      {isOTActive ? '⚡ OT Mode Active (All Shifts Available):' : `Shift ${activeShift} Roster (Tap to toggle absence):`}
+                    </h4>
+
+                    {user.role !== 'observer' && !scheduleLocked && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleToggleBackups}
+                          className={`px-2.5 py-1 rounded-lg font-extrabold text-[11px] transition shadow-xs ${
+                            isBackupsActive
+                              ? 'bg-sky-600 text-white hover:bg-sky-700'
+                              : darkMode
+                                ? 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                          }`}
+                        >
+                          Backups {isBackupsActive ? '● ON' : '○ OFF'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleToggleOT}
+                          className={`px-2.5 py-1 rounded-lg font-extrabold text-[11px] transition shadow-xs ${
+                            isOTActive
+                              ? 'bg-amber-500 text-white hover:bg-amber-600'
+                              : darkMode
+                                ? 'bg-slate-700 text-slate-300 hover:bg-slate-600'
+                                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                          }`}
+                        >
+                          OT {isOTActive ? '● ON' : '○ OFF'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="flex flex-wrap gap-2 pb-8">
-                    {(isOTActive ? sortedEmployees : sortedEmployees.filter(emp => emp.shift === activeShift)).length === 0 ? (
+                    {rosterPool.length === 0 ? (
                       <span className={`text-xs italic font-medium ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>No employees available.</span>
                     ) : (
-                      (isOTActive ? sortedEmployees : sortedEmployees.filter(emp => emp.shift === activeShift)).map(emp => {
+                      rosterPool.map(emp => {
                         const isAbsent = (currentShiftData.absentEmployees || []).includes(emp.id);
+                        const isBackup = normalizeStatus(emp) === 'backup';
                         return (
-                          <button key={emp.id} onClick={() => user.role !== 'observer' && !scheduleLocked && handleToggleAbsence(emp.id)} disabled={user.role === 'observer' || scheduleLocked} className={`px-3.5 py-2 rounded-lg text-xs font-bold transition shadow-xs ${isAbsent ? 'bg-red-500 text-white line-through' : darkMode ? 'bg-slate-700 text-slate-200 hover:bg-slate-600' : 'bg-slate-100 text-slate-900 hover:bg-slate-200 border border-slate-300'}`}>
-                            {emp.name}
+                          <button
+                            key={emp.id}
+                            onClick={() => user.role !== 'observer' && !scheduleLocked && handleToggleAbsence(emp.id)}
+                            disabled={user.role === 'observer' || scheduleLocked}
+                            className={`px-3.5 py-2 rounded-lg text-xs font-bold transition shadow-xs inline-flex items-center gap-1.5 ${
+                              isAbsent
+                                ? 'bg-red-500 text-white line-through'
+                                : darkMode
+                                  ? 'bg-slate-700 text-slate-200 hover:bg-slate-600'
+                                  : 'bg-slate-100 text-slate-900 hover:bg-slate-200 border border-slate-300'
+                            }`}
+                          >
+                            <span>{emp.name}</span>
+                            {isBackup && (
+                              <span className={`text-[9px] uppercase px-1 py-0.5 rounded font-extrabold ${
+                                isAbsent
+                                  ? 'bg-red-700 text-white'
+                                  : darkMode
+                                    ? 'bg-sky-500/20 text-sky-300'
+                                    : 'bg-sky-100 text-sky-800'
+                              }`}>
+                                BK
+                              </span>
+                            )}
                           </button>
                         );
                       })
@@ -825,7 +950,7 @@
                   </div>
 
                   {user?.role === 'admin' && !scheduleLocked && (
-                    <button 
+                    <button
                       onClick={handleAutoPopulateShift}
                       className="absolute bottom-3 right-3 w-10 h-10 bg-purple-600 hover:bg-purple-700 text-white rounded-xl font-bold shadow-lg flex items-center justify-center transition transform hover:scale-105"
                       title="Auto-Populate Shift"
@@ -841,10 +966,9 @@
                     const team = currentShiftData.benchTeams?.[bench.id] || [];
                     const defaultCap = bench.defaultCap || 1;
                     const requiredSlots = currentShiftData.slotOverrides?.[bench.id] !== undefined ? currentShiftData.slotOverrides[bench.id] : defaultCap;
-                    
+
                     const allAssignedOnShift = Object.values(currentShiftData.benchTeams || {}).flat();
-                    const poolSource = isOTActive ? sortedEmployees : sortedEmployees.filter(e => e.shift === activeShift);
-                    const shiftEmployees = poolSource.filter(emp => {
+                    const shiftEmployees = rosterPool.filter(emp => {
                       if ((currentShiftData.absentEmployees || []).includes(emp.id)) return false;
                       if (allAssignedOnShift.includes(emp.id)) return false;
                       const restricted = emp.restrictedBenches || [];
@@ -901,7 +1025,9 @@
                           <select className={`w-full p-2 border rounded-lg text-xs font-bold ${darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'}`} onChange={(e) => handleAssignEmployee(bench.id, e.target.value)} value="">
                             <option value="" disabled>+ Add...</option>
                             {sortedAvailable.map(emp => (
-                              <option key={emp.id} value={emp.id}>{emp.name} ({stats[emp.id]?.[bench.id] || 0}x)</option>
+                              <option key={emp.id} value={emp.id}>
+                                {emp.name}{normalizeStatus(emp) === 'backup' ? ' [BK]' : ''} ({stats[emp.id]?.[bench.id] || 0}x)
+                              </option>
                             ))}
                           </select>
                         )}
@@ -948,7 +1074,7 @@
                       Viewing: <strong className="text-blue-500">{analyticsShiftTab === 'all' ? 'All Shifts Combined' : `Shift ${analyticsShiftTab} Only`}</strong>
                     </span>
                   </div>
-                  
+
                   <div className="overflow-x-auto max-h-[75vh] overflow-y-auto relative">
                     <table className={`w-full text-sm text-left border-collapse ${darkMode ? 'text-slate-300' : 'text-slate-900'}`}>
                       <thead>
@@ -1028,11 +1154,11 @@
                                 <span className={`w-3 h-3 rounded-full ${isOnline ? 'bg-emerald-500' : 'bg-slate-400'}`}></span>
                                 <div>
                                   <p className={`font-bold text-sm flex items-center gap-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-                                    {acc.username} 
+                                    {acc.username}
                                     <span className={`text-xs font-extrabold uppercase px-2 py-0.5 rounded ${darkMode ? 'bg-slate-800 text-slate-200' : 'bg-slate-200 text-slate-900'}`}>{acc.role}</span>
                                   </p>
                                   <p className={`text-xs font-semibold mt-1 ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>
-                                    {acc.passwordSet ? '✓ Password configured' : '⚠️ Pending first-time password setup'} 
+                                    {acc.passwordSet ? '✓ Password configured' : '⚠️ Pending first-time password setup'}
                                     {isOnline ? ` • Online since ${isOnline.lastActive}` : ''}
                                   </p>
                                 </div>
@@ -1059,9 +1185,12 @@
                       <h3 className={`font-bold text-base mb-2 ${darkMode ? 'text-white' : 'text-slate-900'}`}>Add Employee</h3>
                       <form onSubmit={handleAddEmployee} className="flex gap-2 flex-wrap md:flex-nowrap">
                         <input type="text" placeholder="Employee Name..." value={newEmployeeName} onChange={(e) => setNewEmployeeName(e.target.value)} className={`flex-1 p-2.5 border rounded-lg text-sm font-semibold ${darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-400 text-slate-900'}`} />
-                        <input type="text" placeholder="Clock #..." value={newEmployeeClockNum} onChange={(e) => setNewEmployeeClockNum(e.target.value)} className={`w-36 p-2.5 border rounded-lg text-sm font-semibold ${darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-400 text-slate-900'}`} />
+                        <input type="text" placeholder="Clock #..." value={newEmployeeClockNum} onChange={(e) => setNewEmployeeClockNum(e.target.value)} className={`w-32 p-2.5 border rounded-lg text-sm font-semibold ${darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-400 text-slate-900'}`} />
                         <select value={newEmployeeShift} onChange={(e) => setNewEmployeeShift(e.target.value)} className={`p-2.5 border rounded-lg text-sm font-semibold ${darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-400 text-slate-900'}`}>
                           <option value="1">Shift 1</option><option value="2">Shift 2</option><option value="3">Shift 3</option>
+                        </select>
+                        <select value={newEmployeeStatus} onChange={(e) => setNewEmployeeStatus(e.target.value)} className={`p-2.5 border rounded-lg text-sm font-semibold ${darkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-400 text-slate-900'}`}>
+                          <option value="active">Active</option><option value="backup">Backup</option><option value="inactive">Inactive</option>
                         </select>
                         <button type="submit" className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-bold transition shadow-xs">+ Add Employee</button>
                       </form>
@@ -1075,32 +1204,85 @@
                         </button>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                        {managementSortedEmployees.map(emp => (
-                          <div key={emp.id} className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 ${darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900 shadow-xs'}`}>
-                            <div className="flex justify-between items-start">
-                              <div>
-                                <p className={`font-bold text-sm ${darkMode ? 'text-white' : 'text-slate-900'}`}>{emp.name}</p>
-                                <p className={`text-xs font-semibold mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>Clock #: {emp.clockNum || 'None'}</p>
-                              </div>
-                              <div className="flex gap-2">
-                                <button onClick={() => setSelectedEmployeeForModal(emp)} className="text-xs px-2 py-1 bg-slate-700 text-white rounded font-bold hover:bg-slate-800">Exceptions</button>
+                        {managementSortedEmployees.map(emp => {
+                          const empStatus = normalizeStatus(emp);
+                          return (
+                            <div key={emp.id} className={`p-3.5 rounded-xl border flex flex-col justify-between gap-3 ${darkMode ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900 shadow-xs'}`}>
+                              <div className="flex justify-between items-start gap-2">
+                                <div>
+                                  <p className={`font-bold text-sm ${darkMode ? 'text-white' : 'text-slate-900'}`}>{emp.name}</p>
+                                  <p className={`text-xs font-semibold mt-0.5 ${darkMode ? 'text-slate-400' : 'text-slate-600'}`}>
+                                    Clock #: {emp.clockNum || 'None'} • Shift {emp.shift || '1'}
+                                  </p>
+                                </div>
                                 {editEmployees && (
-                                  <button onClick={() => handleDeleteEmployee(emp.id, emp.name)} className="w-8 h-8 rounded-lg bg-red-600 text-white font-extrabold flex items-center justify-center hover:bg-red-700 transition shadow-xs">×</button>
+                                  <div className="flex gap-1.5 shrink-0">
+                                    <button onClick={() => setSelectedEmployeeForModal(emp)} className="text-xs px-2 py-1 bg-slate-700 text-white rounded-lg font-bold hover:bg-slate-800">Exceptions</button>
+                                    <button onClick={() => handleDeleteEmployee(emp.id, emp.name)} className="w-7 h-7 rounded-lg bg-red-600 text-white font-extrabold flex items-center justify-center hover:bg-red-700 transition shadow-xs">×</button>
+                                  </div>
                                 )}
                               </div>
+
+                              {editEmployees && (
+                                <>
+                                  <div>
+                                    <div className="flex justify-between items-center mb-1">
+                                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Roster Status</span>
+                                      <span className="text-[10px] font-semibold text-slate-400">
+                                        {empStatus === 'active' ? 'Daily Roster' : empStatus === 'backup' ? 'On-Call / Hidden' : 'Archived'}
+                                      </span>
+                                    </div>
+                                    <div className={`grid grid-cols-3 gap-1 p-1 rounded-lg border ${darkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>
+                                      {[
+                                        { id: 'active', label: 'Active', activeClass: 'bg-emerald-600 text-white' },
+                                        { id: 'backup', label: 'Backup', activeClass: 'bg-sky-600 text-white' },
+                                        { id: 'inactive', label: 'Inactive', activeClass: 'bg-rose-600 text-white' }
+                                      ].map(opt => (
+                                        <button
+                                          key={opt.id}
+                                          type="button"
+                                          onClick={() => handleUpdateEmployeeField(emp.id, 'status', opt.id)}
+                                          className={`py-1 rounded-md text-xs font-bold transition ${
+                                            empStatus === opt.id
+                                              ? `${opt.activeClass} shadow-xs`
+                                              : darkMode
+                                                ? 'text-slate-400 hover:text-slate-200'
+                                                : 'text-slate-600 hover:text-slate-900'
+                                          }`}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+
+                                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                                    <div>
+                                      <label className="text-[10px] font-bold text-slate-400 block mb-0.5">Clock #</label>
+                                      <input
+                                        type="text"
+                                        value={emp.clockNum || ''}
+                                        onChange={(e) => handleUpdateEmployeeField(emp.id, 'clockNum', e.target.value)}
+                                        placeholder="Clock #"
+                                        className={`w-full p-1.5 border rounded-lg text-xs font-bold ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-100 border-slate-300 text-slate-900'}`}
+                                      />
+                                    </div>
+                                    <div>
+                                      <label className="text-[10px] font-bold text-slate-400 block mb-0.5">Shift</label>
+                                      <select
+                                        value={emp.shift}
+                                        onChange={(e) => handleUpdateEmployeeField(emp.id, 'shift', e.target.value)}
+                                        className={`w-full p-1.5 border rounded-lg text-xs font-bold ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-100 border-slate-300 text-slate-900'}`}
+                                      >
+                                        <option value="1">Shift 1</option><option value="2">Shift 2</option><option value="3">Shift 3</option>
+                                      </select>
+                                    </div>
+                                  </div>
+                                </>
+                              )}
                             </div>
-                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                              <label className="text-[10px] font-bold text-slate-400 block mb-0.5">Clock #</label>
-                              <input type="text" value={emp.clockNum || ''} onChange={(e) => handleUpdateEmployeeField(emp.id, 'clockNum', e.target.value)} placeholder="Clock #" className={`w-full p-1.5 border rounded-lg text-xs font-bold ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-100 border-slate-300 text-slate-900'}`} />
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className={`text-xs font-bold ${darkMode ? 'text-slate-300' : 'text-slate-700'}`}>Shift:</span>
-                              <select value={emp.shift} onChange={(e) => handleUpdateEmployeeField(emp.id, 'shift', e.target.value)} className={`w-full p-1.5 border rounded-lg text-xs font-bold ${darkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-slate-100 border-slate-300 text-slate-900'}`}>
-                                <option value="1">Shift 1</option><option value="2">Shift 2</option><option value="3">Shift 3</option>
-                              </select>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
