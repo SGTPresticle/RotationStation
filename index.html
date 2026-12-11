@@ -3,12 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RotationStation v1.8.1</title>
+  <title>RotationStation v1.8.0</title>
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- React & ReactDOM -->
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <!-- Babel for JSX -->
   <script crossorigin src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <!-- Firebase SDKs -->
@@ -339,6 +339,7 @@
         absentEmployees: []
       };
 
+      // Eligibility rule: Inactive never included; Backup only included when Backups toggle is ON
       const getEligibleRosterPool = () => {
         return sortedEmployees.filter(emp => {
           const st = normalizeStatus(emp);
@@ -667,6 +668,7 @@
 
         let currentlyAssignedAll = Object.values(assigned).flat();
 
+        // Active employees first, backups only if enabled, inactive never eligible
         const orderedPool = [...rosterPool].sort((a, b) => {
           const statusRank = { active: 0, backup: 1, inactive: 99 };
           const rA = statusRank[normalizeStatus(a)] ?? 50;
@@ -729,7 +731,7 @@
             <div className={`w-full max-w-md border rounded-xl shadow-lg p-8 ${darkMode ? 'bg-slate-800 border-slate-700 text-slate-100' : 'bg-white border-slate-200 text-slate-900'}`}>
               <div className="flex justify-between items-center mb-6">
                 <h1 className="text-2xl font-bold tracking-tight">
-                  RotationStation <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">v1.8.1</span>
+                  RotationStation <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono">v1.8.0</span>
                 </h1>
               </div>
 
@@ -784,7 +786,7 @@
               <div className="flex justify-between items-center">
                 <div className="flex items-center gap-2.5">
                   <h1 className="text-lg md:text-xl font-bold tracking-tight">RotationStation</h1>
-                  <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono font-bold">v1.8.1</span>
+                  <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono font-bold">v1.8.0</span>
                 </div>
                 <div className="flex items-center gap-2 relative">
                   <button onClick={handleOpenNotes} className="relative px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold rounded-lg text-xs transition shadow-sm flex items-center gap-1.5">
