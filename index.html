@@ -339,7 +339,6 @@
         absentEmployees: []
       };
 
-      // Eligibility rule: Inactive never included; Backup only included when Backups toggle is ON
       const getEligibleRosterPool = () => {
         return sortedEmployees.filter(emp => {
           const st = normalizeStatus(emp);
@@ -668,7 +667,6 @@
 
         let currentlyAssignedAll = Object.values(assigned).flat();
 
-        // Active employees first, backups only if enabled, inactive never eligible
         const orderedPool = [...rosterPool].sort((a, b) => {
           const statusRank = { active: 0, backup: 1, inactive: 99 };
           const rA = statusRank[normalizeStatus(a)] ?? 50;
